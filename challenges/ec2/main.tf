@@ -24,13 +24,37 @@ resource "aws_security_group" "no_ingress" {
   }
 }
 
-resource "aws_instance" "challenge" {
-  ami                    = data.aws_ssm_parameter.al2023_arm64.value
-  instance_type          = "t4g.micro"
-  vpc_security_group_ids = [aws_security_group.no_ingress.id]
+data "aws_subnets" "default" {
+  filter {
+    name   = "vpc-id"
+    values = [data.aws_vpc.default.id]
+  }
+  filter {
+    name   = "default-for-az"
+    values = ["true"]
+  }
+}
 
-  # Sem IP público: IPv4 público é cobrado por hora e não é necessário aqui.
-  associate_public_ip_address = false
+# Sem IP público: IPv4 público é cobrado por hora e não é necessário aqui.
+# As subnets padrão dão IP público automaticamente, e associate_public_ip_address
+# = false não foi respeitado na prática. Uma interface de rede criada à parte
+# nunca recebe IP público automático.
+resource "aws_network_interface" "challenge" {
+  subnet_id       = sort(data.aws_subnets.default.ids)[0]
+  security_groups = [aws_security_group.no_ingress.id]
+
+  tags = {
+    Name = "free-tier-challenge"
+  }
+}
+
+resource "aws_instance" "challenge" {
+  ami           = data.aws_ssm_parameter.al2023_arm64.value
+  instance_type = "t4g.micro"
+
+  primary_network_interface {
+    network_interface_id = aws_network_interface.challenge.id
+  }
 
   metadata_options {
     http_tokens = "required" # IMDSv2
@@ -50,4 +74,9 @@ resource "aws_instance" "challenge" {
 
 output "instance_id" {
   value = aws_instance.challenge.id
+}
+
+output "public_ip" {
+  description = "Deve ficar vazio."
+  value       = aws_instance.challenge.public_ip
 }
